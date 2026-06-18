@@ -1277,7 +1277,7 @@ class ExtensionManager:
         # Parse version specifier (e.g., ">=0.1.0,<2.0.0")
         try:
             specifier = SpecifierSet(required)
-            if current not in specifier:
+            if not specifier.contains(current, prereleases=True):
                 raise CompatibilityError(
                     f"Extension requires spec-kit {required}, "
                     f"but {speckit_version} is installed.\n"
@@ -2117,6 +2117,87 @@ class ExtensionCatalog(CatalogStackBase):
             ),
         ]
 
+    def _catalog_entry_to_dict(self, entry: CatalogEntry) -> Dict[str, Any]:
+        """Serialize a catalog entry back to YAML config shape."""
+        return {
+            "name": entry.name,
+            "url": entry.url,
+            "priority": entry.priority,
+            "install_allowed": entry.install_allowed,
+            "description": entry.description,
+        }
+
+    def approve_catalog_install(self, catalog_name: str) -> CatalogEntry:
+        """Persist install permission for a catalog while preserving the stack."""
+        config_path = self.project_root / ".specify" / self.CONFIG_FILENAME
+
+        # Path safety checks first
+        project_root = self.project_root.resolve()
+        resolved_parent = config_path.parent.resolve()
+        if not resolved_parent.is_relative_to(project_root):
+            raise ValidationError(
+                "Refusing to read or write catalog config outside the project root"
+            )
+        if config_path.is_symlink():
+            raise ValidationError(
+                f"Refusing to read or write catalog config via symlink: {config_path}"
+            )
+
+        # Base the update on the project-level config if it exists
+        if config_path.exists():
+            base_catalogs = self._load_catalog_config(config_path) or []
+        else:
+            # Otherwise, preserve the currently active stack so user-level catalogs remain available.
+            base_catalogs = self.get_active_catalogs()
+
+        updated_catalogs: List[Dict[str, Any]] = []
+        approved_entry: Optional[CatalogEntry] = None
+
+        for entry in base_catalogs:
+            if entry.name == catalog_name:
+                entry = self._entry(
+                    url=entry.url,
+                    name=entry.name,
+                    priority=entry.priority,
+                    install_allowed=True,
+                    description=entry.description,
+                )
+                approved_entry = entry
+            updated_catalogs.append(self._catalog_entry_to_dict(entry))
+
+        # If the catalog wasn't found in the base (e.g., a custom user-level catalog),
+        # we pull it from the active catalogs and append it to the project stack.
+        if approved_entry is None:
+            for entry in self.get_active_catalogs():
+                if entry.name == catalog_name:
+                    entry = self._entry(
+                        url=entry.url,
+                        name=entry.name,
+                        priority=entry.priority,
+                        install_allowed=True,
+                        description=entry.description,
+                    )
+                    approved_entry = entry
+                    updated_catalogs.append(self._catalog_entry_to_dict(entry))
+                    break
+
+        if approved_entry is None:
+            raise ValidationError(
+                f"Catalog '{catalog_name}' is not active and cannot be approved"
+            )
+
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text(
+            yaml.safe_dump(
+                {"catalogs": updated_catalogs},
+                default_flow_style=False,
+                sort_keys=False,
+                allow_unicode=True,
+            ),
+            encoding="utf-8",
+        )
+        return approved_entry
+
     def get_catalog_url(self) -> str:
         """Get the primary catalog URL.
 
@@ -2502,6 +2583,36 @@ class ExtensionCatalog(CatalogStackBase):
                 return ext_data
         return None
 
+    def get_installable_extension_info(self, extension_id: str) -> Optional[Dict[str, Any]]:
+        """Return the first installable source for an extension, if any.
+
+        This checks the active catalogs in priority order and returns the
+        highest-priority source that is actually allowed to install. It is
+        used by the add flow to avoid prompting for approval when a usable
+        approved source already exists.
+        """
+        for catalog_entry in self.get_active_catalogs():
+            try:
+                catalog_data = self._fetch_single_catalog(catalog_entry, force_refresh=False)
+            except ExtensionError:
+                continue
+
+            ext_data = catalog_data.get("extensions", {}).get(extension_id)
+            if not isinstance(ext_data, dict):
+                continue
+
+            if not catalog_entry.install_allowed:
+                continue
+
+            return {
+                **ext_data,
+                "id": extension_id,
+                "_catalog_name": catalog_entry.name,
+                "_install_allowed": catalog_entry.install_allowed,
+            }
+
+        return None
+
     def download_extension(
         self, extension_id: str, target_dir: Optional[Path] = None
     ) -> Path:
@@ -2519,8 +2630,8 @@ class ExtensionCatalog(CatalogStackBase):
         """
         import urllib.error
 
-        # Get extension info from catalog
-        ext_info = self.get_extension_info(extension_id)
+        # Get the best installable source first, then fall back to the merged view.
+        ext_info = self.get_installable_extension_info(extension_id) or self.get_extension_info(extension_id)
         if not ext_info:
             raise ExtensionError(f"Extension '{extension_id}' not found in catalog")
 
