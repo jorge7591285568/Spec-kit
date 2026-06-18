@@ -95,6 +95,10 @@ _persist_feature_json() {
     local feature_dir_value="$2"
     local fj="$repo_root/.specify/feature.json"
 
+    if [[ "${SPECIFY_NO_PERSIST_FEATURE_JSON:-}" == "1" ]]; then
+        return 0
+    fi
+
     # Strip repo_root prefix if the value is absolute and under repo_root
     if [[ "$feature_dir_value" == "$repo_root/"* ]]; then
         feature_dir_value="${feature_dir_value#"$repo_root/"}"

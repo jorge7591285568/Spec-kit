@@ -60,6 +60,10 @@ function Save-FeatureJson {
         [Parameter(Mandatory = $true)][string]$FeatureDirectory
     )
 
+    if ($env:SPECIFY_NO_PERSIST_FEATURE_JSON -eq '1') {
+        return
+    }
+
     # Strip repo root prefix if the value is absolute and under repo root.
     # Use case-insensitive comparison on Windows only (case-sensitive filesystems elsewhere).
     $prefix = $RepoRoot + [System.IO.Path]::DirectorySeparatorChar
