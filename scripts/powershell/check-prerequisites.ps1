@@ -57,6 +57,9 @@ EXAMPLES:
 . "$PSScriptRoot/common.ps1"
 
 # Get feature paths
+if ($PathsOnly) {
+    $env:SPECIFY_NO_PERSIST_FEATURE_JSON = '1'
+}
 $paths = Get-FeaturePathsEnv
 
 # If paths-only mode, output paths and exit (no validation)
