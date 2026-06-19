@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
 from specify_cli import (
@@ -15,10 +19,13 @@ from specify_cli import (
 )
 from specify_cli.integrations.base import IntegrationBase
 from specify_cli.integrations.claude import ClaudeIntegration
+from tests.conftest import requires_bash
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 EXT_DIR = PROJECT_ROOT / "extensions" / "agent-context"
+HAS_PWSH = shutil.which("pwsh") is not None
+_WINDOWS_POWERSHELL = (shutil.which("powershell.exe") or shutil.which("powershell")) if os.name == "nt" else None
 
 
 def _write_ext_config(project_root: Path, **overrides: object) -> None:
@@ -34,6 +41,22 @@ def _write_ext_config(project_root: Path, **overrides: object) -> None:
         ),
     }
     _save_agent_context_config(project_root, cfg)
+
+
+def _prepare_agent_context_project(project_root: Path) -> None:
+    (project_root / ".specify" / "extensions" / "agent-context").mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+    _write_ext_config(project_root, context_file="CLAUDE.md")
+
+
+def _clean_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for key in list(env):
+        if key.startswith("SPECIFY_"):
+            env.pop(key)
+    return env
 
 
 # ── Bundled extension layout ─────────────────────────────────────────────────
@@ -425,6 +448,53 @@ class TestCorruptExtensionConfig:
         start, end = i._resolve_context_markers(tmp_path)
         assert start == IntegrationBase.CONTEXT_MARKER_START
         assert end == IntegrationBase.CONTEXT_MARKER_END
+
+
+# ── Script discovery for nested plan paths ──────────────────────────────────
+
+
+class TestNestedPlanDiscovery:
+    @requires_bash
+    def test_bash_script_resolves_nested_plan(self, tmp_path):
+        _prepare_agent_context_project(tmp_path)
+        nested_plan = tmp_path / "specs" / "scope" / "feature" / "plan.md"
+        nested_plan.parent.mkdir(parents=True, exist_ok=True)
+        nested_plan.write_text("# plan\n", encoding="utf-8")
+        script = EXT_DIR / "scripts" / "bash" / "update-agent-context.sh"
+        result = subprocess.run(
+            ["bash", str(script)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=_clean_env(),
+        )
+        assert result.returncode == 0, result.stderr
+        text = (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+        assert "specs/scope/feature/plan.md" in text
+
+    @pytest.mark.skipif(
+        not (HAS_PWSH or _WINDOWS_POWERSHELL),
+        reason="no PowerShell available",
+    )
+    def test_powershell_script_resolves_nested_plan(self, tmp_path):
+        _prepare_agent_context_project(tmp_path)
+        nested_plan = tmp_path / "specs" / "scope" / "feature" / "plan.md"
+        nested_plan.parent.mkdir(parents=True, exist_ok=True)
+        nested_plan.write_text("# plan\n", encoding="utf-8")
+        script = EXT_DIR / "scripts" / "powershell" / "update-agent-context.ps1"
+        exe = "pwsh" if HAS_PWSH else _WINDOWS_POWERSHELL
+        result = subprocess.run(
+            [exe, "-NoProfile", "-File", str(script)],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+            env=_clean_env(),
+        )
+        assert result.returncode == 0, result.stderr
+        text = (tmp_path / "CLAUDE.md").read_text(encoding="utf-8")
+        assert "specs/scope/feature/plan.md" in text
 
     def test_upsert_with_corrupt_config_uses_defaults(self, tmp_path):
         """upsert_context_section still works when config YAML is corrupt."""
