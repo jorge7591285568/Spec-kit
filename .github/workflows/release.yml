@@ -70,6 +70,12 @@ jobs:
           specify init my-project
           \`\`\`
 
+          Or from [PyPI](https://pypi.org/project/specify-cli/) (may lag briefly after release):
+
+          \`\`\`bash
+          uv tool install 'specify-cli==${VERSION_NO_V}'
+          \`\`\`
+
           NOTES_EOF
 
           echo "## What's Changed" >> release_notes.md
