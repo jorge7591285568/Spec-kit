@@ -66,6 +66,7 @@ You **MUST** consider the user input before proceeding (if not empty).
 
     Wait for the result of the hook command before proceeding to the Execution Steps.
     ```
+    After emitting the block above you MUST actually invoke the hook (run `/{command}`) and wait for it to finish before continuing — emitting `EXECUTE_COMMAND:` alone does not run it.
 - If no hooks are registered or `.specify/extensions.yml` does not exist, skip silently
 
 ## Execution Steps
@@ -363,4 +364,5 @@ Check if `.specify/extensions.yml` exists in the project root.
     Executing: `/{command}`
     EXECUTE_COMMAND: {command}
     ```
+    After emitting the block above you MUST actually invoke the hook (run `/{command}`) and wait for it to finish before continuing — emitting `EXECUTE_COMMAND:` alone does not run it.
 - If no hooks are registered or `.specify/extensions.yml` does not exist, skip silently
