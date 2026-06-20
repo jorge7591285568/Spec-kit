@@ -985,6 +985,7 @@ class ExtensionManager:
         if not isinstance(selected_ai, str) or not selected_ai:
             return []
         registrar = CommandRegistrar()
+        agent_config = registrar.AGENT_CONFIGS.get(selected_ai, {})
         integration = get_integration(selected_ai)
 
         for cmd_info in manifest.commands:
@@ -1018,15 +1019,21 @@ class ExtensionManager:
             skill_file = skill_subdir / "SKILL.md"
             cache_root = extension_dir / ".specify-dev" / "extension-skills"
             cache_file = cache_root / skill_name / "SKILL.md"
+            use_dev_symlink = link_outputs and not agent_config.get("dev_no_symlink")
             CommandRegistrar._ensure_inside(cache_file, cache_root)
             if skill_file.exists() or skill_file.is_symlink():
+                is_expected_dev_symlink = self._is_expected_dev_symlink(
+                    skill_file, cache_file
+                )
+                is_existing_dev_symlink = (
+                    link_outputs
+                    and agent_config.get("dev_no_symlink")
+                    and self._is_extension_skill_dev_symlink(skill_file, skill_name)
+                )
                 # Do not overwrite user-customized skills, but allow dev-mode
                 # symlinks that point back to this extension's generated cache
                 # to be refreshed on a subsequent dev install.
-                if not (
-                    link_outputs
-                    and self._is_expected_dev_symlink(skill_file, cache_file)
-                ):
+                if not (is_expected_dev_symlink or is_existing_dev_symlink):
                     continue
 
             # Create skill directory; track whether we created it so we can clean
@@ -1091,7 +1098,7 @@ class ExtensionManager:
             ):
                 skill_content = integration.post_process_skill_content(skill_content)
 
-            if link_outputs:
+            if use_dev_symlink:
                 try:
                     cache_file.parent.mkdir(parents=True, exist_ok=True)
                     cache_file.write_text(skill_content, encoding="utf-8")
@@ -1104,6 +1111,8 @@ class ExtensionManager:
                         skill_file.unlink()
                     skill_file.write_text(skill_content, encoding="utf-8")
             else:
+                if skill_file.is_symlink():
+                    skill_file.unlink()
                 skill_file.write_text(skill_content, encoding="utf-8")
             written.append(skill_name)
 
@@ -1119,6 +1128,24 @@ class ExtensionManager:
             return skill_file.resolve(strict=False) == cache_file.resolve(strict=False)
         except OSError:
             return False
+
+    @staticmethod
+    def _is_extension_skill_dev_symlink(skill_file: Path, skill_name: str) -> bool:
+        """Return True for legacy dev-cache links for the same skill."""
+        if not skill_file.is_symlink():
+            return False
+
+        try:
+            resolved_parts = skill_file.resolve(strict=False).parts
+        except OSError:
+            return False
+
+        return resolved_parts[-4:] == (
+            ".specify-dev",
+            "extension-skills",
+            skill_name,
+            "SKILL.md",
+        )
 
     def _unregister_extension_skills(
         self,
